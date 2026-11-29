@@ -134,10 +134,13 @@ async function signup(request, env, url) {
   const pending = await env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE status = 'pending'").first();
   if (pending.n >= 200) throw new HttpError(429, 'Too many accounts are waiting for approval. Ask an admin.');
 
-  // Bootstrap: the configured admin email (or, if none is configured, the very first account) becomes an active admin.
-  const admins = await env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").first();
+  // Bootstrap only: while the app has NO active admin, the configured admin email (or, if none is configured,
+  // the very first account) becomes the admin. Sign-up cannot prove someone owns an email address, so once an
+  // admin exists every new account, including one using the admin email, waits for an existing admin to approve it.
+  const admins = await env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND status = 'active'").first();
   const adminEmails = String(env.ADMIN_EMAIL || '').toLowerCase().split(',').map((s) => s.trim()).filter(Boolean);
-  const isAdmin = adminEmails.includes(email) || (!adminEmails.length && admins.n === 0);
+  const isAdmin = admins.n === 0 && (adminEmails.length ? adminEmails.includes(email) : true);
+  if (!isAdmin && adminEmails.includes(email)) log('warn', 'user.signup_admin_email', { email_match: true });
 
   const pw = await hashPassword(b.password, null, PBKDF2_ITER);
   const id = crypto.randomUUID();
