@@ -1,5 +1,11 @@
 # Cloudflare app: handover and plan
 
+> **Historical document.** This is the original build plan and handover, kept for reference. Parts of it no longer match the code:
+> - **Auth:** the app does **not** use Cloudflare Access or the `Cf-Access-Jwt-Assertion` JWT. It has its own accounts (self sign-up, admin approval, password login, session cookie, admin / area manager roles), with `AUTH_MODE=app` in `wrangler.jsonc`. `ACCESS_TEAM_DOMAIN` / `ACCESS_AUD` are not used.
+> - **Upload limit:** original files may be up to **90 MB** (`MAX_FILE_BYTES` in `worker/index.js`), not 25 MB; gzipped sale lines up to 20 MB.
+>
+> For current behaviour see [README.md](README.md) (*Cloudflare app (team version)*, *Logins and roles*) and `worker/index.js`.
+
 This file lets a new Claude session continue building the Cloudflare version of the Mugs SOP Monitor. Read it fully before changing anything.
 
 ## Goal

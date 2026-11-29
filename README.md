@@ -112,6 +112,7 @@ js/report.js         branded Excel report (Dashboard + styled sheets, charts as 
 vendor/xlsx.full.min.js  SheetJS 0.18.5 (Apache-2.0), reads the export
 vendor/exceljs.min.js    ExcelJS 4.4.0 (MIT), writes the branded report; loaded only on export
 tests/engine.test.js unit tests: `node tests/engine.test.js`
+tests/mapping-sync.test.mjs  mapping sync API tests (`npm test` runs both)
 ```
 
 ## Run locally
