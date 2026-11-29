@@ -453,8 +453,11 @@ async function getMapping(env, user) {
   return json({ branches: pick(m.branches), manual: pick(m.manual), count: 0, fileName: m.fileName, savedAt: m.savedAt });
 }
 
+// A mapping body must carry a non-empty `branches` object (code -> branch).
+const hasBranches = (b) => !!b && typeof b === 'object' && !!b.branches && typeof b.branches === 'object' && Object.keys(b.branches).length > 0;
+
 async function saveMapping(env, b, savedBy) {
-  if (!b || typeof b.branches !== 'object' || !Object.keys(b.branches).length) throw bad('branches is required');
+  if (!hasBranches(b)) throw bad('branches is required');
   const overrides = {};
   Object.entries((b.overrides && typeof b.overrides === 'object') ? b.overrides : {}).forEach(([code, v]) => {
     if (/^B\d+$/.test(code) && v && typeof v.am === 'string' && v.am.trim())
@@ -474,6 +477,8 @@ async function syncMapping(request, env) {
   if (key.length < 24) throw new HttpError(503, 'Mapping sync is not configured (MAPPING_SYNC_TOKEN)');
   if (!given || !(await sameSecret(given, key))) throw new HttpError(401, 'Invalid sync key');
   const b = await readJson(request, 2 * 1024 * 1024);
+  // Validate before reading b.branches below (a missing map would otherwise be a TypeError / 500).
+  if (!hasBranches(b)) throw bad('branches is required');
   // Keep branches an admin added by hand, unless the new file now covers them.
   const prevObj = await env.FILES.get(MAPPING_KEY);
   const prev = prevObj ? await prevObj.json() : null;
