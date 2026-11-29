@@ -42,6 +42,11 @@
   function pct(v) { return (v * 100).toFixed(1) + '%'; }
   function t(ms) { return E.fmtTime(ms, false); }
   function dt(ms) { return E.fmtTime(ms, true); }
+  // "15 Nov 14:32:10" for tables, "Sun 15 Nov 2026, 14:32:10" for the expanded entry.
+  function dshort(ms) { return new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }); }
+  function dlong(ms) { return new Date(ms).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }); }
+  function st(ms) { return '<span class="dt-day">' + dshort(ms) + '</span> ' + t(ms); }
+  function lt(ms) { return dlong(ms) + ', ' + t(ms); }
   function mins(m) { return (m < 1 ? m.toFixed(2) : m.toFixed(1)) + ' min'; }
   function badge(level) { return '<span class="badge ' + esc(level) + '">' + esc(level) + '</span>'; }
   function plural(n, one, many) { return n0(n) + ' ' + (n === 1 ? one : many); }
@@ -1322,8 +1327,8 @@
       { k: 'store', h: 'Branch', cls: 'strong' },
       { k: 'am', h: 'Area manager', map: 1, f: function (r) { var m = branchInfo(r.store); return esc(m ? m.am : ''); }, sortVal: function (r) { var m = branchInfo(r.store); return m ? m.am : ''; } },
       { k: 'label', h: 'Item / colour' },
-      { k: 'start', h: 'From', f: function (r) { return t(r.start); } },
-      { k: 'end', h: 'To', f: function (r) { return t(r.end); } },
+      { k: 'start', h: 'From', f: function (r) { return st(r.start); } },
+      { k: 'end', h: 'To', f: function (r) { return st(r.end); } },
       { k: 'durationMin', h: 'Duration', num: 1, f: function (r) { return mins(r.durationMin); } },
       { k: 'invoices', h: 'Invoices', num: 1 },
       { k: 'mugs', h: 'Mugs', num: 1 },
@@ -1336,7 +1341,7 @@
       { k: 'store', h: 'Branch', cls: 'strong' },
       { k: 'am', h: 'Area manager', map: 1, f: function (r) { var m = branchInfo(r.store); return esc(m ? m.am : ''); }, sortVal: function (r) { var m = branchInfo(r.store); return m ? m.am : ''; } },
       { k: 'label', h: 'Item / colour' },
-      { k: 'time', h: 'Time', f: function (r) { return t(r.time); } },
+      { k: 'time', h: 'Date & time', f: function (r) { return st(r.time); } },
       { k: 'qty', h: 'Qty', num: 1 },
       { k: 'excess', h: 'Over', num: 1 },
       { k: 'sales', h: 'SAR', num: 1, f: function (r) { return sar(r.sales); } },
@@ -1411,7 +1416,7 @@
     var o = state.result.options;
     var span = Math.max(1, r.end - r.start);
     var bars = r.detail.map(function (d) {
-      return '<span title="' + esc(t(d.time) + ' · ' + d.qty) + '" style="left:calc(' + ((d.time - r.start) / span * 100).toFixed(2) +
+      return '<span title="' + esc(lt(d.time) + ' · ' + d.qty) + '" style="left:calc(' + ((d.time - r.start) / span * 100).toFixed(2) +
         '% - 2px);height:' + Math.max(25, d.qty / o.limit * 100) + '%"></span>';
     }).join('');
     var why = [
@@ -1422,14 +1427,15 @@
     if (r.invoices >= 3) why.push([r.points.identical, pct(r.identical) + ' of invoices have the identical basket “' + r.topBasket + '”']);
     return reviewBar(runKey(r), 'run', r.store) +
       '<div class="detail-grid"><span>Score <b>' + r.score + '</b> / 100</span><span>Value <b>SAR ' + sar(r.sales) + '</b></span>' +
-      '<span>Items <b>' + esc(r.items) + '</b></span></div>' +
+      '<span>Items <b>' + esc(r.items) + '</b></span>' +
+      '<span>From <b>' + lt(r.start) + '</b></span><span>To <b>' + lt(r.end) + '</b></span></div>' +
       '<ul class="why">' + why.map(function (w) { return '<li><span class="pts">+' + w[0] + '</span><span>' + esc(w[1]) + '</span></li>'; }).join('') + '</ul>' +
       '<div class="timeline" aria-hidden="true">' + bars + '</div>' +
-      '<div class="timeline-axis"><span>' + t(r.start) + '</span><span>' + t(r.end) + '</span></div>' +
-      '<div class="inner"><table><thead><tr><th>#</th><th>Time</th><th>Gap</th><th class="num">This item</th><th class="num">Invoice qty</th><th class="num">Invoice SAR</th><th>Full invoice</th></tr></thead><tbody>' +
+      '<div class="timeline-axis"><span>' + st(r.start) + '</span><span>' + st(r.end) + '</span></div>' +
+      '<div class="inner"><table><thead><tr><th>#</th><th>Date &amp; time</th><th>Gap</th><th class="num">This item</th><th class="num">Invoice qty</th><th class="num">Invoice SAR</th><th>Full invoice</th></tr></thead><tbody>' +
       r.detail.map(function (d, i) {
         var gap = i ? mins((d.time - r.detail[i - 1].time) / 60000) : '—';
-        return '<tr><td>' + (i + 1) + '</td><td>' + t(d.time) + '</td><td>' + gap + '</td><td class="num">' + d.qty +
+        return '<tr><td>' + (i + 1) + '</td><td class="nowrap">' + st(d.time) + '</td><td>' + gap + '</td><td class="num">' + d.qty +
           '</td><td class="num">' + d.invoiceQty + '</td><td class="num">' + sar(d.sales) + '</td><td class="wrap-cell">' + esc(d.basket) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
   }
@@ -1437,7 +1443,7 @@
   function directDetail(d) {
     return reviewBar(directKey(d), 'direct', d.store) +
       '<div class="detail-grid"><span>Qty <b>' + d.qty + '</b></span><span>Over limit <b>' + d.excess + '</b></span>' +
-      '<span>Value <b>SAR ' + sar(d.sales) + '</b></span><span>Time <b>' + t(d.time) + '</b></span></div>' +
+      '<span>Value <b>SAR ' + sar(d.sales) + '</b></span><span>Date &amp; time <b>' + lt(d.time) + '</b></span></div>' +
       '<p class="small" style="margin:0">Full invoice: <b>' + esc(d.basket) + '</b></p>';
   }
 

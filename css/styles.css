@@ -919,3 +919,6 @@ details.map-box[open] > summary .chev { transform: translateY(2px) rotate(-135de
 @media (min-width: 1101px) {
   .dash-grid .settings { max-height: calc(100vh - 110px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 }
+.dt-day { color: var(--muted); font-weight: 500; }
+td .dt-day, .timeline-axis .dt-day { white-space: nowrap; }
+td.nowrap { white-space: nowrap; }
