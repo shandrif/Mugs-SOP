@@ -463,15 +463,31 @@ async function getMapping(env, user) {
   // Area managers only get their own branches.
   const m = await obj.json();
   const me = String(user.area_manager || '').toUpperCase();
-  const ov = m.overrides || {};
-  // Apply exceptions first, then keep only this area manager's branches.
-  const eff = (src) => Object.fromEntries(Object.entries(src || {}).map(([code, b]) => [code, ov[code] ? { ...b, am: ov[code].am, overridden: true } : b]));
-  const pick = (src) => Object.fromEntries(Object.entries(eff(src)).filter(([, b]) => b && b.am && b.am.toUpperCase() === me));
-  return json({ branches: pick(m.branches), manual: pick(m.manual), excluded: excludedOf(m), count: 0, fileName: m.fileName, savedAt: m.savedAt });
+  const ov = m.overrides || {}, ops = m.ops || {};
+  // Effective branch = location mapping, then the ops structure (AM, ROM, city, region), then admin exceptions.
+  const eff = (code, b) => {
+    let out = b ? { ...b } : null;
+    const op = ops[code];
+    if (op) { out = out || { code, name: op.name, source: 'ops' }; for (const f of ['am', 'rom', 'city', 'region']) if (op[f]) out[f] = op[f]; }
+    if (out && ov[code]) { out.am = ov[code].am; out.overridden = true; }
+    return out;
+  };
+  const mine = (b) => b && b.am && b.am.toUpperCase() === me;
+  const branches = {}, manual = {};
+  for (const [code, b] of Object.entries(m.branches || {})) { const e = eff(code, b); if (mine(e)) branches[code] = e; }
+  for (const code of Object.keys(ops)) if (!(m.branches || {})[code] && !(m.manual || {})[code]) { const e = eff(code, null); if (mine(e)) branches[code] = e; }
+  for (const [code, b] of Object.entries(m.manual || {})) { const e = eff(code, b); if (mine(e)) manual[code] = e; }
+  // Viewers get their branches already resolved, so no ops/overrides layers are sent.
+  return json({ branches, manual, excluded: excludedOf(m), count: 0, fileName: m.fileName, savedAt: m.savedAt });
 }
 
 async function saveMapping(env, b, savedBy) {
-  if (!b || typeof b.branches !== 'object' || !Object.keys(b.branches).length) throw bad('branches is required');
+  const ops = {};
+  Object.entries((b && b.ops && typeof b.ops === 'object') ? b.ops : {}).forEach(([code, v]) => {
+    if (/^B\d+$/.test(code) && v && typeof v === 'object')
+      ops[code] = { name: str(v.name, 200), region: str(v.region, 100), city: str(v.city, 100), am: str(v.am, 120).trim(), rom: str(v.rom, 120).trim() };
+  });
+  if (!b || typeof b.branches !== 'object' || (!Object.keys(b.branches).length && !Object.keys(ops).length)) throw bad('branches is required');
   const overrides = {};
   Object.entries((b.overrides && typeof b.overrides === 'object') ? b.overrides : {}).forEach(([code, v]) => {
     if (/^B\d+$/.test(code) && v && typeof v.am === 'string' && v.am.trim())
@@ -479,6 +495,7 @@ async function saveMapping(env, b, savedBy) {
   });
   const rec = { branches: b.branches, manual: (b.manual && typeof b.manual === 'object') ? b.manual : {}, overrides,
     excluded: cleanExcluded(b.excluded) || DEFAULT_EXCLUDED, count: num(b.count),
+    ...(Object.keys(ops).length ? { ops, opsFile: str(b.opsFile, 200), opsAt: num(b.opsAt) || Date.now() } : {}),
     mainCount: num(b.mainCount), extraCount: num(b.extraCount), fileName: str(b.fileName, 200), savedAt: Date.now(), savedBy };
   await env.FILES.put(MAPPING_KEY, JSON.stringify(rec), { httpMetadata: { contentType: 'application/json' } });
   log('info', 'mapping.saved', { count: rec.count, by: savedBy });
@@ -499,8 +516,9 @@ async function syncMapping(request, env) {
   Object.entries((prev && prev.manual) || {}).forEach(([code, v]) => { if (!b.branches[code]) manual[code] = v; });
   // Area manager exceptions set by an admin always stay.
   // So do the always-excluded branches.
-  const rec = await saveMapping(env, { ...b, manual, overrides: (prev && prev.overrides) || {}, excluded: excludedOf(prev) }, 'Weekly SharePoint sync');
-  return json({ ok: true, count: rec.count, keptManual: Object.keys(manual).length, keptExceptions: Object.keys(rec.overrides).length, excluded: rec.excluded, savedAt: rec.savedAt });
+  const keep = prev && prev.ops ? { ops: prev.ops, opsFile: prev.opsFile, opsAt: prev.opsAt } : {};
+  const rec = await saveMapping(env, { ...b, ...keep, manual, overrides: (prev && prev.overrides) || {}, excluded: excludedOf(prev) }, 'Weekly SharePoint sync');
+  return json({ ok: true, count: rec.count, keptManual: Object.keys(manual).length, keptExceptions: Object.keys(rec.overrides).length, keptOps: rec.ops ? Object.keys(rec.ops).length : 0, excluded: rec.excluded, savedAt: rec.savedAt });
 }
 
 /* ------------------------------------------------------------------ router */
