@@ -915,7 +915,7 @@ details.map-box > summary::-webkit-details-marker { display: none; }
 details.map-box > summary .chev { transform: translateY(-2px) rotate(45deg); }
 details.map-box[open] > summary .chev { transform: translateY(2px) rotate(-135deg); }
 @media (prefers-reduced-motion: reduce) { .chev, .settings-body { transition: none; animation: none; } }
-.dash-grid #mapMissing, .dash-grid #exList { max-height: 240px; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
+.dash-grid #mapMissing, .dash-grid #exList, .dash-grid #xList { max-height: 240px; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
 @media (min-width: 1101px) {
   .dash-grid .settings { max-height: calc(100vh - 110px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 }

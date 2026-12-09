@@ -134,12 +134,23 @@
     };
   })();
 
+  // Branches left out of every report (admin-managed in Branch mapping; kept through the weekly sync).
+  var DEFAULT_EXCLUDED = ['B82', 'B99', 'B121'];
+  function excludedCodes() { var m = state.mapping; return m && Array.isArray(m.excluded) ? m.excluded : DEFAULT_EXCLUDED; }
+  function dropExcluded(lines) {
+    var ex = {}; excludedCodes().forEach(function (c) { ex[c] = 1; });
+    return lines.filter(function (l) { return !ex[MAP.codeOf(l.store)]; });
+  }
   function parseBuffer(buf) {
     var wb = XLSX.read(new Uint8Array(buf), { type: 'array', raw: false, cellDates: false });
     var ws = wb.Sheets[wb.SheetNames[0]];
     var rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
     var parsed = E.parseRows(rows);
     if (!parsed.lines.length) throw new Error('No sale lines found in this file.');
+    var before = parsed.lines.length;
+    parsed.lines = dropExcluded(parsed.lines);
+    parsed.excludedLines = before - parsed.lines.length;
+    if (!parsed.lines.length) throw new Error('Every line in this file is from an excluded branch.');
     return parsed;
   }
   // Show a parsed report. meta: { savedAt } for browser-saved, { cloud } for cloud reports.
@@ -753,6 +764,12 @@
     [m.branches, m.manual].forEach(function (src) { Object.keys(src || {}).forEach(function (k) { if (src[k].am) ams[src[k].am] = 1; }); });
     codes.forEach(function (c) { ams[ov[c].am] = 1; });
     $('exAmList').innerHTML = Object.keys(ams).sort().map(function (a) { return '<option value="' + esc(a) + '">'; }).join('');
+    var xs = excludedCodes().slice().sort(function (a, b) { return parseInt(a.slice(1), 10) - parseInt(b.slice(1), 10); });
+    $('xList').innerHTML = xs.length ? xs.map(function (c) {
+      var b = base(c), nm = b && b.name && !/^n\/?a$/i.test(b.name) ? b.name : '';
+      return '<div class="miss-row done"><span><b>' + esc(c) + (nm ? ' · ' + esc(nm) : '') + '</b></span>' +
+        '<button type="button" class="btn btn-ghost btn-sm danger" data-unx="' + esc(c) + '">Include again</button></div>';
+    }).join('') : '<p class="muted small">No branches excluded.</p>';
   }
   $('exSave').addEventListener('click', function () {
     var m = state.mapping; if (!m) return;
@@ -766,6 +783,23 @@
     $('exCodes').value = ''; $('exAm').value = '';
     setMapping(m, true);
     toast(codes.join(', ') + ' → ' + am + '. Re-upload recent days to re-file them.');
+  });
+  $('xSave').addEventListener('click', function () {
+    var m = state.mapping; if (!m) return;
+    var codes = $('xCodes').value.split(/[\s,;]+/).map(function (c) { return MAP.codeOf(c); }).filter(Boolean);
+    if (!codes.length) { toast('Enter branch codes, e.g. B99, B121', 'error'); return; }
+    var cur = excludedCodes().slice();
+    codes.forEach(function (c) { if (cur.indexOf(c) < 0) cur.push(c); });
+    m.excluded = cur; $('xCodes').value = '';
+    setMapping(m, true);
+    toast(codes.join(', ') + ' excluded from every report');
+  });
+  $('xList').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-unx]'); if (!b || !state.mapping) return;
+    var c = b.getAttribute('data-unx');
+    state.mapping.excluded = excludedCodes().filter(function (x) { return x !== c; });
+    setMapping(state.mapping, true);
+    toast(c + ' is included again. Re-upload its days to add it back to saved reports.');
   });
   $('exList').addEventListener('click', function (e) {
     var b = e.target.closest('button[data-unex]'); if (!b || !state.mapping) return;
@@ -831,6 +865,7 @@
         var m = MAP.parseWorkbook(XLSX, wb);
         m.fileName = f.name; m.savedAt = Date.now();
         if (state.mapping && state.mapping.overrides) m.overrides = state.mapping.overrides;
+        m.excluded = excludedCodes().slice();
         if (state.mapping && state.mapping.manual) {
           m.manual = {};
           Object.keys(state.mapping.manual).forEach(function (k) { if (!m.branches[k]) m.manual[k] = state.mapping.manual[k]; });
@@ -1092,7 +1127,8 @@
       state.lineDay = {};
       state.parsed.lines.forEach(function (l) { state.lineDay[l.store + '|' + l.time] = l.day; });
     }
-    var allLines = state.day ? state.parsed.lines.filter(function (l) { return l.day === state.day; }) : state.parsed.lines;
+    var dayLines = dropExcluded(state.parsed.lines);
+    var allLines = state.day ? dayLines.filter(function (l) { return l.day === state.day; }) : dayLines;
     var lines = allLines;
     if (scopeActive()) {
       var scoped = lines.filter(function (l) { return inScope(l.store); });
