@@ -134,12 +134,23 @@
     };
   })();
 
+  // Branches left out of every report (admin-managed in Branch mapping; kept through the weekly sync).
+  var DEFAULT_EXCLUDED = ['B82', 'B99', 'B121'];
+  function excludedCodes() { var m = state.mapping; return m && Array.isArray(m.excluded) ? m.excluded : DEFAULT_EXCLUDED; }
+  function dropExcluded(lines) {
+    var ex = {}; excludedCodes().forEach(function (c) { ex[c] = 1; });
+    return lines.filter(function (l) { return !ex[MAP.codeOf(l.store)]; });
+  }
   function parseBuffer(buf) {
     var wb = XLSX.read(new Uint8Array(buf), { type: 'array', raw: false, cellDates: false });
     var ws = wb.Sheets[wb.SheetNames[0]];
     var rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
     var parsed = E.parseRows(rows);
     if (!parsed.lines.length) throw new Error('No sale lines found in this file.');
+    var before = parsed.lines.length;
+    parsed.lines = dropExcluded(parsed.lines);
+    parsed.excludedLines = before - parsed.lines.length;
+    if (!parsed.lines.length) throw new Error('Every line in this file is from an excluded branch.');
     return parsed;
   }
   // Show a parsed report. meta: { savedAt } for browser-saved, { cloud } for cloud reports.
@@ -608,8 +619,8 @@
   cloud.init().then(function (on) {
     if (on === 'login') { bootDone(); return; }
     var mapReady = on
-      ? api('/api/mapping').then(function (m) { if (m && m.branches) { state.mapping = m; renderMapStatus(); } }).catch(function () {})
-      : store.getKey('mapping').then(function (m) { if (m && m.branches) { state.mapping = m; renderMapStatus(); if (state.parsed) run(false); } });
+      ? api('/api/mapping').then(function (m) { if (m && (m.branches || m.ops)) { state.mapping = m; renderMapStatus(); } }).catch(function () {})
+      : store.getKey('mapping').then(function (m) { if (m && (m.branches || m.ops)) { state.mapping = m; renderMapStatus(); if (state.parsed) run(false); } });
     if (on) {
       mapReady.then(function () { if (state.parsed) run(false); });
       cloud.refresh().then(function (list) {
@@ -689,14 +700,22 @@
     if (state.parsed) run(false);
   });
 
+  function mappedAms(m) {
+    var ams = {};
+    MAP.allBranches(m).forEach(function (b) { if (b.am) ams[b.am] = 1; });
+    return ams;
+  }
+  function knownCode(m, c) { return !!((m.branches && m.branches[c]) || (m.manual && m.manual[c]) || (m.ops && m.ops[c])); }
   function renderMapStatus() {
     var m = state.mapping;
     $('mapStatus').innerHTML = m
-      ? '<b>' + n0(m.count) + ' branches</b> from ' + esc(m.fileName || 'mapping file') +
+      ? (m.count ? '<b>' + n0(m.count) + ' branches</b> from ' + esc(m.fileName || 'mapping file') : '<b>No location mapping file</b>') +
+        (m.ops ? '<br><b>Ops structure</b> · ' + n0(Object.keys(m.ops).length) + ' branches from ' + esc(m.opsFile || 'ops file') +
+          ' <span class="muted small">(sets area manager, ROM, city and region)</span> <button type="button" class="link-btn" id="opsClear">Remove</button>' : '') +
         (m.manual && Object.keys(m.manual).length ? ' + ' + Object.keys(m.manual).length + ' added here' : '') +
         (m.savedAt ? '<br><span class="muted small">Loaded ' + new Date(m.savedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) +
           (m.savedBy ? ' by ' + esc(m.savedBy) : '') + (cloud.on ? ' · shared with your team' : ' · kept in this browser') + '</span>' : '')
-      : 'No mapping loaded. Upload the Master Location Mapping file to sort and filter by area manager, ROM, city and zone.';
+      : 'No mapping loaded. Upload the Master Location Mapping or the Ops Structure file to sort and filter by area manager, ROM, city and zone.';
     $('btnMapClear').hidden = !m;
     $('btnMap').textContent = m ? 'Replace mapping' : 'Upload mapping';
     renderMissing();
@@ -708,10 +727,9 @@
     if (!m || !state.parsed) { box.innerHTML = ''; return; }
     var names = {};
     state.parsed.lines.forEach(function (l) { names[l.store] = 1; });
-    var missing = Object.keys(names).filter(function (s) { return MAP.codeOf(s) && !m.branches[MAP.codeOf(s)]; }).sort();
+    var missing = Object.keys(names).filter(function (s) { var c = MAP.codeOf(s); return c && !(m.branches && m.branches[c]) && !(m.ops && m.ops[c]); }).sort();
     if (!missing.length) { box.innerHTML = ''; return; }
-    var ams = {};
-    Object.keys(m.branches).forEach(function (k) { if (m.branches[k].am) ams[m.branches[k].am] = 1; });
+    var ams = mappedAms(m);
     var html = '<p class="small strong-label">Branches not in the mapping file</p><datalist id="amList">' +
       Object.keys(ams).sort().map(function (a) { return '<option value="' + esc(a) + '">'; }).join('') + '</datalist>';
     var todo = missing.filter(function (s) { return !(m.manual && m.manual[MAP.codeOf(s)]); });
@@ -741,7 +759,7 @@
     box.hidden = !m || (cloud.on && !cloud.admin);
     if (box.hidden) return;
     var ov = m.overrides || {}, codes = Object.keys(ov).sort(function (a, b) { return parseInt(a.slice(1), 10) - parseInt(b.slice(1), 10); });
-    var base = function (c) { return m.branches[c] || (m.manual && m.manual[c]) || null; };
+    var base = function (c) { return MAP.lookup({ branches: m.branches, manual: m.manual, ops: m.ops }, c); };
     $('exList').innerHTML = codes.length ? codes.map(function (c) {
       var b = base(c);
       var nm = b && b.name && !/^n\/?a$/i.test(b.name) ? b.name : '';
@@ -749,23 +767,45 @@
         (b && b.am && b.am !== ov[c].am ? ' (file says ' + esc(b.am) + ')' : '') + '</span></span>' +
         '<button type="button" class="btn btn-ghost btn-sm danger" data-unex="' + esc(c) + '">Remove</button></div>';
     }).join('') : '<p class="muted small">No exceptions.</p>';
-    var ams = {};
-    [m.branches, m.manual].forEach(function (src) { Object.keys(src || {}).forEach(function (k) { if (src[k].am) ams[src[k].am] = 1; }); });
+    var ams = mappedAms({ branches: m.branches, manual: m.manual, ops: m.ops });
     codes.forEach(function (c) { ams[ov[c].am] = 1; });
     $('exAmList').innerHTML = Object.keys(ams).sort().map(function (a) { return '<option value="' + esc(a) + '">'; }).join('');
+    var xs = excludedCodes().slice().sort(function (a, b) { return parseInt(a.slice(1), 10) - parseInt(b.slice(1), 10); });
+    $('xList').innerHTML = xs.length ? xs.map(function (c) {
+      var b = base(c), nm = b && b.name && !/^n\/?a$/i.test(b.name) ? b.name : '';
+      return '<div class="miss-row done"><span><b>' + esc(c) + (nm ? ' · ' + esc(nm) : '') + '</b></span>' +
+        '<button type="button" class="btn btn-ghost btn-sm danger" data-unx="' + esc(c) + '">Include again</button></div>';
+    }).join('') : '<p class="muted small">No branches excluded.</p>';
   }
   $('exSave').addEventListener('click', function () {
     var m = state.mapping; if (!m) return;
     var am = $('exAm').value.trim().toUpperCase();
     var codes = $('exCodes').value.split(/[\s,;]+/).map(function (c) { return MAP.codeOf(c); }).filter(Boolean);
     if (!codes.length || !am) { toast('Enter branch codes (e.g. B85, B87) and the area manager name', 'error'); return; }
-    var unknown = codes.filter(function (c) { return !m.branches[c] && !(m.manual && m.manual[c]); });
+    var unknown = codes.filter(function (c) { return !knownCode(m, c); });
     if (unknown.length) { toast('Not in the mapping: ' + unknown.join(', '), 'error'); return; }
     m.overrides = m.overrides || {};
     codes.forEach(function (c) { m.overrides[c] = { am: am, by: (cloud.me && (cloud.me.name || cloud.me.email)) || '', at: Date.now() }; });
     $('exCodes').value = ''; $('exAm').value = '';
     setMapping(m, true);
     toast(codes.join(', ') + ' → ' + am + '. Re-upload recent days to re-file them.');
+  });
+  $('xSave').addEventListener('click', function () {
+    var m = state.mapping; if (!m) return;
+    var codes = $('xCodes').value.split(/[\s,;]+/).map(function (c) { return MAP.codeOf(c); }).filter(Boolean);
+    if (!codes.length) { toast('Enter branch codes, e.g. B99, B121', 'error'); return; }
+    var cur = excludedCodes().slice();
+    codes.forEach(function (c) { if (cur.indexOf(c) < 0) cur.push(c); });
+    m.excluded = cur; $('xCodes').value = '';
+    setMapping(m, true);
+    toast(codes.join(', ') + ' excluded from every report');
+  });
+  $('xList').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-unx]'); if (!b || !state.mapping) return;
+    var c = b.getAttribute('data-unx');
+    state.mapping.excluded = excludedCodes().filter(function (x) { return x !== c; });
+    setMapping(state.mapping, true);
+    toast(c + ' is included again. Re-upload its days to add it back to saved reports.');
   });
   $('exList').addEventListener('click', function (e) {
     var b = e.target.closest('button[data-unex]'); if (!b || !state.mapping) return;
@@ -828,9 +868,20 @@
     reader.onload = function (e) {
       try {
         var wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+        var ops = MAP.parseOps(XLSX, wb);
+        if (ops) {
+          // Ops structure: layered over the location mapping, kept through the weekly sync.
+          var cur = state.mapping ? JSON.parse(JSON.stringify(state.mapping)) : { branches: {}, manual: {}, count: 0 };
+          cur.ops = ops.ops; cur.opsFile = f.name; cur.opsAt = Date.now();
+          setMapping(cur, true);
+          toast('Ops structure loaded: ' + ops.count + ' branches. Area manager, ROM, city and region now come from it.');
+          return;
+        }
         var m = MAP.parseWorkbook(XLSX, wb);
         m.fileName = f.name; m.savedAt = Date.now();
         if (state.mapping && state.mapping.overrides) m.overrides = state.mapping.overrides;
+        m.excluded = excludedCodes().slice();
+        if (state.mapping && state.mapping.ops) { m.ops = state.mapping.ops; m.opsFile = state.mapping.opsFile; m.opsAt = state.mapping.opsAt; }
         if (state.mapping && state.mapping.manual) {
           m.manual = {};
           Object.keys(state.mapping.manual).forEach(function (k) { if (!m.branches[k]) m.manual[k] = state.mapping.manual[k]; });
@@ -840,6 +891,13 @@
       } catch (err) { console.error(err); toast('Could not read the mapping: ' + err.message, 'error'); }
     };
     reader.readAsArrayBuffer(f);
+  });
+  $('mapStatus').addEventListener('click', function (e) {
+    if (!e.target.closest('#opsClear') || !state.mapping) return;
+    if (!window.confirm('Remove the Ops structure? Area managers go back to the location mapping file.')) return;
+    var m = state.mapping; delete m.ops; delete m.opsFile; delete m.opsAt;
+    if (!m.count && !Object.keys(m.manual || {}).length) { $('btnMapClear').click(); return; }
+    setMapping(m, true);
   });
   $('btnMapClear').addEventListener('click', function () {
     if (!window.confirm(cloud.on ? 'Remove the branch mapping for everyone?' : 'Remove the branch mapping from this browser?')) return;
@@ -926,9 +984,7 @@
     },
     amNames: function () {
       var set = {};
-      if (state.mapping) [state.mapping.branches, state.mapping.manual].forEach(function (src) {
-        Object.keys(src || {}).forEach(function (k) { if (src[k].am) set[src[k].am] = 1; });
-      });
+      if (state.mapping) set = mappedAms(state.mapping);
       users.list.forEach(function (u) { if (u.areaManager) set[u.areaManager] = 1; });
       return Object.keys(set).sort();
     },
@@ -936,13 +992,15 @@
       var dl = '<datalist id="userAmList">' + users.amNames().map(function (a) { return '<option value="' + esc(a) + '">'; }).join('') + '</datalist>';
       var pending = users.list.filter(function (u) { return u.status === 'pending'; }).length;
       $('usersNote').textContent = plural(users.list.length, 'account', 'accounts') + (pending ? ' · ' + pending + ' waiting for approval' : '');
+      var amKnown = {}; Object.keys(state.mapping ? mappedAms(state.mapping) : {}).forEach(function (a) { amKnown[a.toUpperCase()] = 1; });
       $('usersBody').innerHTML = dl + users.list.map(function (u) {
         var me = cloud.me && u.id === cloud.me.id;
         return '<tr data-id="' + u.id + '" class="' + (u.status === 'pending' ? 'pending' : '') + '">' +
           '<td><input class="u-name" value="' + esc(u.name) + '" aria-label="Name"><div class="muted small">' + esc(u.email) + '</div></td>' +
           '<td><select class="u-role" aria-label="Role"' + (me ? ' disabled' : '') + '><option value="viewer"' + (u.role === 'viewer' ? ' selected' : '') + '>Area manager</option>' +
             '<option value="admin"' + (u.role === 'admin' ? ' selected' : '') + '>Admin</option></select></td>' +
-          '<td><input class="u-am" list="userAmList" value="' + esc(u.areaManager) + '" placeholder="Pick area manager" aria-label="Area manager"></td>' +
+          '<td><input class="u-am" list="userAmList" value="' + esc(u.areaManager) + '" placeholder="Pick area manager" aria-label="Area manager">' +
+            (u.role === 'viewer' && u.areaManager && state.mapping && !amKnown[String(u.areaManager).toUpperCase()] ? '<div class="small warn-text">Not in the current mapping: this person sees no branches. Pick their new name.</div>' : '') + '</td>' +
           '<td><select class="u-status" aria-label="Status"' + (me ? ' disabled' : '') + '>' +
             ['pending', 'active', 'disabled'].map(function (s) { return '<option value="' + s + '"' + (u.status === s ? ' selected' : '') + '>' + s[0].toUpperCase() + s.slice(1) + '</option>'; }).join('') +
           '</select></td>' +
@@ -1092,7 +1150,8 @@
       state.lineDay = {};
       state.parsed.lines.forEach(function (l) { state.lineDay[l.store + '|' + l.time] = l.day; });
     }
-    var allLines = state.day ? state.parsed.lines.filter(function (l) { return l.day === state.day; }) : state.parsed.lines;
+    var dayLines = dropExcluded(state.parsed.lines);
+    var allLines = state.day ? dayLines.filter(function (l) { return l.day === state.day; }) : dayLines;
     var lines = allLines;
     if (scopeActive()) {
       var scoped = lines.filter(function (l) { return inScope(l.store); });

@@ -87,18 +87,56 @@
     return { branches: branches, count: mainCount + extraCount, mainCount: mainCount, extraCount: extraCount };
   }
 
+  // Operations structure workbook ("Store List": Store ID, Store Name, Region, City, Area Manager,
+  // Regional Ops Manager). Returns null when the workbook is not in that format.
+  function personName(v) { return cleanPerson(v).replace(/\s*\((?:direct|acting[^)]*)\)\s*$/i, '').toUpperCase(); }
+  function parseOps(XLSX, wb) {
+    var order = wb.SheetNames.slice().sort(function (a, b) { return (/store.?list/i.test(b) ? 1 : 0) - (/store.?list/i.test(a) ? 1 : 0); });
+    for (var n = 0; n < order.length; n++) {
+      var rows = sheetRows(XLSX, wb.Sheets[order[n]]);
+      var h = headerIndex(rows, ['STORE ID', 'AREA MANAGER']);
+      if (!h) continue;
+      var c = function (k) { return h.cols.indexOf(k); };
+      var romCol = c('REGIONAL OPS MANAGER') >= 0 ? c('REGIONAL OPS MANAGER') : c('ROM');
+      var ops = {}, count = 0;
+      for (var i = h.row + 1; i < rows.length; i++) {
+        var code = codeOf(rows[i][c('STORE ID')]);
+        if (!code) continue;
+        ops[code] = { name: clean(rows[i][c('STORE NAME')]), region: clean(rows[i][c('REGION')]), city: clean(rows[i][c('CITY')]),
+          am: personName(rows[i][c('AREA MANAGER')]), rom: romCol >= 0 ? personName(rows[i][romCol]) : '' };
+        count++;
+      }
+      if (count) return { ops: ops, count: count };
+    }
+    return null;
+  }
+
   function lookup(mapping, storeName) {
-    if (!mapping || !mapping.branches) return null;
-    var code = codeOf(storeName);
-    var base = mapping.branches[code] || (mapping.manual && mapping.manual[code]) || null;
-    // Admin exceptions (e.g. a branch moved to a new area manager) win over the file and survive syncs.
+    if (!mapping || !(mapping.branches || mapping.ops)) return null;
+    var code = typeof storeName === 'string' && /^B\d+$/.test(storeName) ? storeName : codeOf(storeName);
+    var base = (mapping.branches && mapping.branches[code]) || (mapping.manual && mapping.manual[code]) || null;
+    // Ops structure file: area manager, ROM, city and region (newer than the location mapping).
+    var op = mapping.ops && mapping.ops[code];
+    // Admin exceptions (e.g. a branch moved to a new area manager) win over everything and survive syncs.
     var ov = mapping.overrides && mapping.overrides[code];
-    if (!ov) return base;
+    if (!op && !ov) return base;
     var out = {}; var k;
     for (k in (base || {})) out[k] = base[k];
-    for (k in ov) if (ov[k]) out[k] = ov[k];
-    out.code = code; out.overridden = true;
+    if (op) {
+      ['am', 'rom', 'city', 'region'].forEach(function (f) { if (op[f]) out[f] = op[f]; });
+      if (!base) { out.name = op.name; out.source = 'ops'; }
+      out.fromOps = true;
+    }
+    if (ov) { for (k in ov) if (ov[k]) out[k] = ov[k]; out.overridden = true; }
+    out.code = code;
     return out;
+  }
+  // Every branch code the mapping knows, with its effective details.
+  function allBranches(mapping) {
+    var codes = {};
+    if (!mapping) return [];
+    [mapping.branches, mapping.manual, mapping.ops].forEach(function (src) { Object.keys(src || {}).forEach(function (k) { codes[k] = 1; }); });
+    return Object.keys(codes).map(function (c) { return lookup(mapping, c); }).filter(Boolean);
   }
 
   var ABBR = { MKK: 'Makkah', MEC: 'Makkah', JED: 'Jeddah', RIY: 'Riyadh', MED: 'Madinah', DMM: 'Dammam', KBR: 'Khobar' };
@@ -110,7 +148,7 @@
   // Fill a missing branch from the area manager's other branches (ROM, operations chain)
   // and the city written in the store name when there is one.
   function inferBranch(mapping, storeName, am) {
-    var all = Object.keys(mapping.branches).map(function (k) { return mapping.branches[k]; });
+    var all = allBranches(mapping);
     var mine = all.filter(function (b) { return b.am && b.am.toUpperCase() === am.toUpperCase(); });
     var cities = {}; all.forEach(function (b) { if (b.city) cities[b.city.toLowerCase()] = b.city; });
     var lower = clean(storeName).toLowerCase(), city = '';
@@ -129,5 +167,5 @@
     };
   }
 
-  return { parseWorkbook: parseWorkbook, lookup: lookup, codeOf: codeOf, inferBranch: inferBranch };
+  return { parseWorkbook: parseWorkbook, parseOps: parseOps, lookup: lookup, allBranches: allBranches, codeOf: codeOf, inferBranch: inferBranch };
 });
