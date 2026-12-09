@@ -435,30 +435,7 @@
     var tab = function (name, color) { return wb.addWorksheet(name, { properties: { tabColor: { argb: A(color) } } }); };
     dashboard(wb, tab('Dashboard', C.green), R, meta, images);
 
-    table(tab('Branches', C.gold), [
-      { key: 'status', header: 'Risk', width: 10, badge: true, center: true },
-      { key: 'store', header: 'Branch', width: 34, bold: true }
-    ].concat(bi ? [
-      { key: 'city', header: 'City', width: 14 }, { key: 'zone', header: 'Zone', width: 20 },
-      { key: 'am', header: 'Area manager', width: 22 }, { key: 'rom', header: 'ROM', width: 22 }
-    ] : []).concat([
-      { key: 'invoices', header: 'Invoices', width: 10, num: true, fmt: '#,##0' },
-      { key: 'mugs', header: 'Mugs', width: 9, num: true, fmt: '#,##0' },
-      { key: 'sales', header: 'Net sales SAR', width: 14, num: true, fmt: '#,##0.00' },
-      { key: 'directLines', header: 'Direct violations', width: 11, num: true },
-      { key: 'directExcess', header: 'Mugs over (direct)', width: 13, num: true, bar: C.barDirect },
-      { key: 'runs', header: 'Split runs', width: 10, num: true },
-      { key: 'runsHigh', header: 'High runs', width: 9, num: true },
-      { key: 'runsMedium', header: 'Medium runs', width: 10, num: true },
-      { key: 'runMugs', header: 'Mugs in split runs', width: 12, num: true },
-      { key: 'runExcess', header: 'Mugs over (split)', width: 13, num: true, bar: C.barSplit },
-      { key: 'pctOver', header: '% of mugs over limit', width: 14, num: true, fmt: '0.0%', bar: C.barHigh, barMax: 1 }
-    ]), R.stores.map(function (st) {
-      return Object.assign({}, st, { city: info(st.store, 'city'), zone: info(st.store, 'zone'), am: info(st.store, 'am'), rom: info(st.store, 'rom') });
-    }), { freezeCols: 2 });
-
     table(tab('Split runs', C.split), [
-      { key: 'n', header: 'Run #', width: 7, num: true },
       { key: 'level', header: 'Risk', width: 10, badge: true, center: true },
       { key: 'score', header: 'Score', width: 9, num: true, bar: C.barDirect, barMax: 100 },
       { key: 'store', header: 'Branch', width: 30, bold: true }
@@ -479,27 +456,7 @@
       return { n: i + 1, level: r.level, score: r.score, store: r.store, label: r.label, start: xlDate(r.start), end: xlDate(r.end),
         dur: r.durationMin, invoices: r.invoices, mugs: r.mugs, excess: r.excess, sales: r.sales, pace: Math.min(r.burst, 100),
         same: r.invoices >= 3 ? r.identical : null, basket: r.topBasket, review: review(k), note: reviewNote(k), am: info(r.store, 'am') };
-    }), { freezeCols: 4 });
-
-    var inv = [];
-    R.runs.forEach(function (r, i) {
-      r.detail.forEach(function (d, j) {
-        inv.push({ n: i + 1, level: r.level, store: r.store, label: r.label, time: xlDate(d.time),
-          gap: j ? (d.time - r.detail[j - 1].time) / 60000 : null, qty: d.qty, iq: d.invoiceQty, sales: d.sales, basket: d.basket });
-      });
-    });
-    table(tab('Split run invoices', C.split), [
-      { key: 'n', header: 'Run #', width: 7, num: true },
-      { key: 'level', header: 'Risk', width: 10, badge: true, center: true },
-      { key: 'store', header: 'Branch', width: 30, bold: true },
-      { key: 'label', header: 'Item / colour', width: 26 },
-      { key: 'time', header: 'Time', width: 18, fmt: 'yyyy-mm-dd hh:mm:ss' },
-      { key: 'gap', header: 'Gap (min)', width: 9, num: true, fmt: '0.00' },
-      { key: 'qty', header: 'This item', width: 9, num: true },
-      { key: 'iq', header: 'Invoice qty', width: 10, num: true },
-      { key: 'sales', header: 'Invoice SAR', width: 11, num: true, fmt: '#,##0.00' },
-      { key: 'basket', header: 'Full invoice', width: 70, wrap: true }
-    ], inv, { freezeCols: 3 });
+    }), { freezeCols: 3 });
 
     table(tab('Direct violations', C.High), [
       { key: 'store', header: 'Branch', width: 30, bold: true }
@@ -517,23 +474,6 @@
         review: review(k), note: reviewNote(k), am: info(d.store, 'am') };
     }), { freezeCols: 1 });
 
-
-    var o = R.options;
-    table(tab('Settings', C.muted), [
-      { key: 'k', header: 'Setting', width: 34, bold: true },
-      { key: 'v', header: 'Value', width: 70, wrap: true }
-    ], [
-      { k: 'Source file', v: meta.fileName },
-      { k: 'Report date', v: meta.reportDate || fmtDate(R.totals.start) },
-      { k: 'Period covered', v: stamp(R.totals.start) + ' → ' + stamp(R.totals.end) },
-      { k: 'Limit per customer', v: o.limit },
-      { k: 'Max gap between invoices (min)', v: o.gapMinutes },
-      { k: 'Min invoices in a run', v: o.minInvoices },
-      { k: '“Same colour” means', v: o.groupBy === 'colour' ? 'Same colour across items' : 'Same item / SKU' },
-      { k: 'Invoice key', v: 'Branch + closing time (to the millisecond); the export has no invoice number' },
-      { k: 'Risk score', v: 'Invoices in run (≤30) + mugs over limit (≤25) + burst vs branch normal pace (≤30) + identical baskets (≤15). High ≥ 60, Medium 35–59, Low < 35.' },
-      { k: 'Limitations', v: 'Without card, customer or cashier ID a split run is likely, not proven. Verify High runs with the branch, POS logs and CCTV.' }
-    ], { rowHeight: 30 });
 
     return wb.xlsx.writeBuffer().then(function (buf) {
       return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
